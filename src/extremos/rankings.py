@@ -19,10 +19,12 @@ Convenciones:
     mostrarlos como "lo último batido" llenaba el panel de récords que luego no
     cuajan. Mejor enseñar solo lo confirmado aunque la foto vaya unos días por
     detrás.
-  - Semántica de valores (siempre "el más alto"):
-      absoluto-max → TMAX más alta jamás (día más caluroso).
-      absoluto-min → TMIN más alta jamás (noche más cálida).
-      mensual-*    → ídem segmentado por mes calendario.
+  - Semántica de valores:
+      absoluto-max  → TMAX más alta jamás (día más caluroso).
+      absoluto-min  → TMIN más alta jamás (noche más cálida).
+      absoluto-frio → TMIN más BAJA jamás (noche más fría): sus tops se ordenan
+                      de menor a mayor y su salto es anterior − valor.
+      mensual-*     → ídem segmentado por mes calendario.
 """
 from __future__ import annotations
 
@@ -47,7 +49,7 @@ log = logging.getLogger("extremos.rankings")
 N_TOP = 10      # top absoluto y top por mes (por familia)
 N_REC = 25      # récords más recientes
 N_LONG = 20     # récords vigentes más longevos (por familia)
-N_SALTO = 15    # mayores saltos sobre el récord anterior
+N_SALTO = 15    # mayores saltos sobre el récord anterior (por familia)
 N_ACT = 12      # estaciones que más récords baten
 
 
@@ -58,6 +60,16 @@ def _iso(d: date | None) -> str | None:
 def _num(v: Any) -> float | None:
     """Normaliza un valor de temperatura a float (o None)."""
     return None if v is None else round(float(v), 1)
+
+
+def _fam(tipo: str) -> str:
+    """Familia de un tipo: "mensual-frio" → "frio"."""
+    return tipo.split("-", 1)[1]
+
+
+def _orden(tipo: str) -> str:
+    """Sentido del "mejor" valor: el más alto en max/min, el más bajo en frio."""
+    return "ASC" if _fam(tipo) == "frio" else "DESC"
 
 
 def _abs_vigente_fechas(con: duckdb.DuckDBPyConnection) -> dict[tuple[str, str], date]:
@@ -75,7 +87,7 @@ def _abs_vigente_fechas(con: duckdb.DuckDBPyConnection) -> dict[tuple[str, str],
             SELECT indicativo, tipo, fecha,
                 ROW_NUMBER() OVER (PARTITION BY indicativo, tipo ORDER BY fecha DESC) AS rn
             FROM record_events
-            WHERE tipo IN ('absoluto-max', 'absoluto-min')
+            WHERE tipo LIKE 'absoluto-%'
               AND NOT provisional
         )
         SELECT indicativo, tipo, fecha FROM v WHERE rn = 1
@@ -83,18 +95,20 @@ def _abs_vigente_fechas(con: duckdb.DuckDBPyConnection) -> dict[tuple[str, str],
     ).fetchall()
     out: dict[tuple[str, str], date] = {}
     for ind, tipo, f in rows:
-        out[(ind, "max" if tipo == "absoluto-max" else "min")] = f
+        out[(ind, _fam(tipo))] = f
     return out
 
 
 def _top_abs(con: duckdb.DuckDBPyConnection, tipo: str) -> list[dict[str, Any]]:
-    """Top-N estaciones por récord absoluto vigente más alto (definitivo)."""
+    """Top-N estaciones por récord absoluto vigente más extremo (definitivo):
+    el más alto en max/min, el más bajo en frio."""
+    o = _orden(tipo)
     rows = con.execute(
-        """
+        f"""
         WITH ev AS (
             SELECT re.indicativo, re.valor, re.fecha,
                 ROW_NUMBER() OVER (
-                    PARTITION BY re.indicativo ORDER BY re.valor DESC, re.fecha
+                    PARTITION BY re.indicativo ORDER BY re.valor {o}, re.fecha
                 ) AS rn
             FROM record_events re
             JOIN station_coverage c USING (indicativo)
@@ -103,7 +117,7 @@ def _top_abs(con: duckdb.DuckDBPyConnection, tipo: str) -> list[dict[str, Any]]:
         SELECT s.indicativo, s.nombre, s.provincia, s.altitud, ev.valor, ev.fecha
         FROM ev JOIN stations s USING (indicativo)
         WHERE ev.rn = 1
-        ORDER BY ev.valor DESC, ev.fecha, s.indicativo
+        ORDER BY ev.valor {o}, ev.fecha, s.indicativo
         LIMIT ?
         """,
         [tipo, N_TOP],
@@ -122,13 +136,14 @@ def _top_mes(con: duckdb.DuckDBPyConnection, tipo: str,
     Marca `abs: true` la entrada cuyo récord mensual coincide con el absoluto
     vigente de su estación (clave omitida si es false).
     """
-    fam = "max" if tipo == "mensual-max" else "min"
+    fam = _fam(tipo)
+    o = _orden(tipo)
     rows = con.execute(
-        """
+        f"""
         WITH ev AS (
             SELECT re.indicativo, re.mes, re.valor, re.fecha,
                 ROW_NUMBER() OVER (
-                    PARTITION BY re.indicativo, re.mes ORDER BY re.valor DESC, re.fecha
+                    PARTITION BY re.indicativo, re.mes ORDER BY re.valor {o}, re.fecha
                 ) AS rn
             FROM record_events re
             JOIN station_coverage c USING (indicativo)
@@ -137,7 +152,7 @@ def _top_mes(con: duckdb.DuckDBPyConnection, tipo: str,
         best AS (SELECT * FROM ev WHERE rn = 1),
         ranked AS (
             SELECT b.*, ROW_NUMBER() OVER (
-                PARTITION BY b.mes ORDER BY b.valor DESC, b.fecha, b.indicativo
+                PARTITION BY b.mes ORDER BY b.valor {o}, b.fecha, b.indicativo
             ) AS pos
             FROM best b
         )
@@ -179,7 +194,7 @@ def _recientes(con: duckdb.DuckDBPyConnection,
         JOIN stations s USING (indicativo)
         WHERE re.valor_anterior IS NOT NULL AND c.activa
           AND NOT re.provisional
-        ORDER BY re.fecha DESC, (re.valor - re.valor_anterior) DESC, s.indicativo, re.tipo, re.mes
+        ORDER BY re.fecha DESC, ABS(re.valor - re.valor_anterior) DESC, s.indicativo, re.tipo, re.mes
         LIMIT ?
         """,
         [N_REC],
@@ -192,9 +207,8 @@ def _recientes(con: duckdb.DuckDBPyConnection,
             "valor": _num(val), "valorAnterior": _num(va), "fecha": _iso(f),
             "provisional": bool(provisional),
         }
-        if tipo in ("mensual-max", "mensual-min"):
-            fam = "max" if tipo == "mensual-max" else "min"
-            if abs_fechas.get((ind, fam)) == f:
+        if tipo.startswith("mensual-"):
+            if abs_fechas.get((ind, _fam(tipo))) == f:
                 entry["abs"] = True
         out.append(entry)
     return out
@@ -228,8 +242,9 @@ def _longevos(con: duckdb.DuckDBPyConnection, tipo: str) -> list[dict[str, Any]]
     ]
 
 
-def _mayor_salto(con: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
-    """Récords absolutos que superaron al anterior por mayor margen (definitivos)."""
+def _mayor_salto(con: duckdb.DuckDBPyConnection, tipo: str) -> list[dict[str, Any]]:
+    """Récords absolutos de un tipo que superaron al anterior por mayor margen
+    (definitivos). En frio el salto es hacia abajo; `salto` va siempre en positivo."""
     rows = con.execute(
         """
         SELECT s.indicativo, s.nombre, s.provincia,
@@ -239,16 +254,16 @@ def _mayor_salto(con: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
         JOIN stations s USING (indicativo)
         WHERE re.valor_anterior IS NOT NULL AND c.activa
           AND NOT re.provisional
-          AND re.tipo IN ('absoluto-max', 'absoluto-min')
-        ORDER BY (re.valor - re.valor_anterior) DESC, re.fecha DESC, s.indicativo, re.tipo
+          AND re.tipo = ?
+        ORDER BY ABS(re.valor - re.valor_anterior) DESC, re.fecha DESC, s.indicativo
         LIMIT ?
         """,
-        [N_SALTO],
+        [tipo, N_SALTO],
     ).fetchall()
     return [
         {"ind": ind, "nombre": nom, "prov": prov, "tipo": tipo,
          "valor": _num(val), "valorAnterior": _num(va),
-         "salto": _num(val - va), "fecha": _iso(f)}
+         "salto": _num(abs(val - va)), "fecha": _iso(f)}
         for (ind, nom, prov, tipo, val, va, f) in rows
     ]
 
@@ -286,18 +301,25 @@ def build(con: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         "topAbs": {
             "max": _top_abs(con, "absoluto-max"),
             "min": _top_abs(con, "absoluto-min"),
+            "frio": _top_abs(con, "absoluto-frio"),
         },
         # Top por mes calendario, por familia: { "max": {"1":[...]}, "min": {...} }.
         "topMes": {
             "max": _top_mes(con, "mensual-max", abs_fechas),
             "min": _top_mes(con, "mensual-min", abs_fechas),
+            "frio": _top_mes(con, "mensual-frio", abs_fechas),
         },
         "recientes": _recientes(con, abs_fechas),
         "longevos": {
             "max": _longevos(con, "absoluto-max"),
             "min": _longevos(con, "absoluto-min"),
+            "frio": _longevos(con, "absoluto-frio"),
         },
-        "mayorSalto": _mayor_salto(con),
+        "mayorSalto": {
+            "max": _mayor_salto(con, "absoluto-max"),
+            "min": _mayor_salto(con, "absoluto-min"),
+            "frio": _mayor_salto(con, "absoluto-frio"),
+        },
         "masActivas": {
             "anio": int(anio_max) if anio_max is not None else None,
             "esteAnio": _mas_activas(con, "EXTRACT(year FROM re.fecha) = ?", [anio_max]),

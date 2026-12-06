@@ -3,7 +3,8 @@
 Genera dos tablas (drop+create cada vez, es barato):
 
   record_events(indicativo, tipo, fecha, mes, valor, valor_anterior, dias_desde_anterior)
-    - tipo ∈ {'absoluto-max','absoluto-min','mensual-max','mensual-min'}
+    - tipo ∈ {'absoluto-max','absoluto-min','absoluto-frio',
+              'mensual-max','mensual-min','mensual-frio'}
     - mes: 1..12 para los tipos mensuales; NULL para los absolutos.
     - valor_anterior: el récord vigente justo antes. Es NULL (= "no cuenta como
       récord batido") en dos casos: (a) el primer evento de la serie, y (b)
@@ -28,19 +29,22 @@ Genera dos tablas (drop+create cada vez, es barato):
     - activa: estación con ≥ ACTIVE_STATION_MIN_DAYS días reportados en los últimos 12 meses.
 
 Además genera record_events_new: los récords BATIDOS (valor_anterior no nulo)
-que no existían en la pasada anterior. `provisional` y `valor` forman parte de
+que no existían en la pasada anterior (solo de tipos que ya existían entonces). `provisional` y `valor` forman parte de
 la clave del diff, así que cuando AEMET confirma un dato provisional el evento
 reaparece como récord definitivo nuevo (y si el dato confirmado ya no bate el
 récord, simplemente desaparece sin avisar). Sirve para avisar de los récords
 de cada pasada. Si `record_events` no existía (primera pasada o DB reconstruida)
 se deja vacía para no avisar de todo el histórico de golpe.
 
-Semántica de los récords (siempre buscamos "el más alto"):
+Semántica de los récords:
   - absoluto-max  → TMAX más alta jamás registrada en la estación (día más caluroso).
   - absoluto-min  → TMIN más alta jamás registrada en la estación (noche más cálida).
-  - mensual-max   → ídem TMAX, segmentado por mes calendario.
-  - mensual-min   → ídem TMIN, segmentado por mes calendario.
-Empates no cuentan (estrictamente superior).
+  - absoluto-frio → TMIN más BAJA jamás registrada en la estación (noche más fría).
+  - mensual-*     → ídem, segmentado por mes calendario.
+En max/min un récord supera al anterior por arriba; en frio, por abajo
+(`valor_anterior` es entonces el mínimo previo y el "salto" es anterior − valor).
+Empates no cuentan (estrictamente mejor). Todo el warm-up/colapso de iniciales
+funciona igual para las tres familias: se trabaja con valor × signo (ver `serie`).
 """
 from __future__ import annotations
 
@@ -61,7 +65,7 @@ log = logging.getLogger("extremos.records")
 
 # ---------------------------------------------------------------------------
 # Cálculo de eventos de récord.
-# `serie` despliega cada observación en sus 4 categorías (tipo, mes, valor); una
+# `serie` despliega cada observación en sus 6 categorías (tipo, mes, valor); una
 # sola ventana MAX OVER (excluyendo la fila actual) por categoría da el récord
 # vigente previo, y nos quedamos con las filas que lo mejoran.
 #
@@ -119,30 +123,39 @@ base AS (
     JOIN segmentos sg USING (indicativo, fecha)
 ),
 serie AS (
+    -- `signo` orienta cada categoría para que "mejor récord" sea siempre "mayor
+    -- valor × signo": +1 en las que buscan el valor más alto (max, min) y −1 en
+    -- las de frío, que buscan la TMIN más BAJA. Así una sola ventana MAX sirve
+    -- para las seis.
     SELECT indicativo, fecha, seg_id, maduro, 'absoluto-max' AS tipo,
-           NULL::INTEGER AS mes, tmax AS valor FROM base
+           NULL::INTEGER AS mes, tmax AS valor, 1 AS signo FROM base
     UNION ALL
-    SELECT indicativo, fecha, seg_id, maduro, 'absoluto-min', NULL, tmin FROM base
+    SELECT indicativo, fecha, seg_id, maduro, 'absoluto-min', NULL, tmin, 1 FROM base
     UNION ALL
-    SELECT indicativo, fecha, seg_id, maduro, 'mensual-max', mes, tmax FROM base
+    SELECT indicativo, fecha, seg_id, maduro, 'absoluto-frio', NULL, tmin, -1 FROM base
     UNION ALL
-    SELECT indicativo, fecha, seg_id, maduro, 'mensual-min', mes, tmin FROM base
+    SELECT indicativo, fecha, seg_id, maduro, 'mensual-max', mes, tmax, 1 FROM base
+    UNION ALL
+    SELECT indicativo, fecha, seg_id, maduro, 'mensual-min', mes, tmin, 1 FROM base
+    UNION ALL
+    SELECT indicativo, fecha, seg_id, maduro, 'mensual-frio', mes, tmin, -1 FROM base
 ),
 eventos AS (
-    SELECT indicativo, tipo, fecha, seg_id, mes, valor,
+    SELECT indicativo, tipo, fecha, seg_id, mes, valor, signo,
            -- Mientras la serie no es madura anulamos valor_anterior: esos
            -- eventos no cuentan como récords batidos (el valor sí queda vigente).
-           CASE WHEN maduro THEN prev END AS valor_anterior
+           CASE WHEN maduro THEN prev_o * signo END AS valor_anterior
     FROM (
         SELECT *,
-               MAX(valor) OVER (
+               -- Récord previo en la escala orientada (valor × signo).
+               MAX(valor * signo) OVER (
                    PARTITION BY indicativo, tipo, mes ORDER BY fecha
                    ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-               ) AS prev
+               ) AS prev_o
         FROM serie
         WHERE valor IS NOT NULL
     )
-    WHERE prev IS NULL OR valor > prev
+    WHERE prev_o IS NULL OR valor * signo > prev_o
 ),
 collapsed AS (
     -- Los récords batidos (maduros, valor_anterior no nulo) pasan todos: cada uno
@@ -163,7 +176,7 @@ collapsed AS (
     WHERE valor_anterior IS NULL
     QUALIFY ROW_NUMBER() OVER (
         PARTITION BY indicativo, tipo, mes, seg_id
-        ORDER BY valor DESC, fecha DESC
+        ORDER BY valor * signo DESC, fecha DESC
     ) = 1
 )
 SELECT
@@ -189,6 +202,10 @@ CREATE TABLE record_events_new AS
 SELECT e.*
 FROM record_events e
 WHERE e.valor_anterior IS NOT NULL
+  -- Solo tipos que ya se calculaban en la pasada anterior: al estrenar una
+  -- categoría (p. ej. frio) todo su histórico sería "nuevo" y el aviso diría
+  -- que se han batido decenas de miles de récords de golpe.
+  AND e.tipo IN (SELECT DISTINCT tipo FROM _prev_events)
   AND NOT EXISTS (
       SELECT 1 FROM _prev_events p
       WHERE p.indicativo = e.indicativo

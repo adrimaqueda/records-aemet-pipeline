@@ -7,7 +7,8 @@ Cada "grupo" representa un ámbito de análisis:
   - "<provincia>"   → estaciones de esa provincia.
 
 Por cada grupo y cada año (o año+mes) calculamos:
-  - records: nº de récords batidos por tipo (4 categorías + total).
+  - records: nº de récords batidos por tipo (6 categorías: max, min y frio,
+    absolutos y mensuales).
   - estacionesConDatos: nº de estaciones que reportaron tmin/tmax al menos
     una vez en ese periodo (denominador del porcentaje).
   - estacionesQueBatieron: nº de estaciones que batieron al menos un récord
@@ -92,7 +93,12 @@ def _records_query(group_by_month: bool) -> str:
             ) AS estaciones_batieron_max,
             COUNT(DISTINCT base.indicativo) FILTER (
                 WHERE base.tipo IN ('absoluto-min','mensual-min')
-            ) AS estaciones_batieron_min
+            ) AS estaciones_batieron_min,
+            COUNT(*) FILTER (WHERE base.tipo='absoluto-frio') AS abs_frio,
+            COUNT(*) FILTER (WHERE base.tipo='mensual-frio') AS mes_frio,
+            COUNT(DISTINCT base.indicativo) FILTER (
+                WHERE base.tipo IN ('absoluto-frio','mensual-frio')
+            ) AS estaciones_batieron_frio
         FROM base
         JOIN station_groups sg USING (indicativo)
         GROUP BY GROUPING SETS (
@@ -139,6 +145,10 @@ ROW_FIELDS = (
     "estacionesConDatos",
     "estacionesBatieronMax",
     "estacionesBatieronMin",
+    # Frío (TMIN más baja) va al final para no mover las posiciones anteriores:
+    # una app que aún no lo conozca sigue leyendo bien las primeras siete.
+    "absolutoFrio", "mensualFrio",
+    "estacionesBatieronFrio",
 )
 # Posiciones para las inserciones desde SQL.
 _IDX = {name: i for i, name in enumerate(ROW_FIELDS)}
@@ -168,13 +178,16 @@ def _collect_cells(
         if key is None:
             continue
         cell = cells.setdefault(key, list(_EMPTY_ROW))
-        abs_max, abs_min, mes_max, mes_min, n_max, n_min = row[nk + 2:]
+        abs_max, abs_min, mes_max, mes_min, n_max, n_min, abs_frio, mes_frio, n_frio = row[nk + 2:]
         cell[_IDX["absolutoMax"]] = int(abs_max)
         cell[_IDX["absolutoMin"]] = int(abs_min)
         cell[_IDX["mensualMax"]]  = int(mes_max)
         cell[_IDX["mensualMin"]]  = int(mes_min)
         cell[_IDX["estacionesBatieronMax"]] = int(n_max)
         cell[_IDX["estacionesBatieronMin"]] = int(n_min)
+        cell[_IDX["absolutoFrio"]] = int(abs_frio)
+        cell[_IDX["mensualFrio"]]  = int(mes_frio)
+        cell[_IDX["estacionesBatieronFrio"]] = int(n_frio)
 
     for row in con.execute(_observations_query(group_by_month)).fetchall():
         key = _key(row)

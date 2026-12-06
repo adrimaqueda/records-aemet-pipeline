@@ -88,11 +88,11 @@ Array con una entrada por estación activa. Pensado para pintar el mapa y filtra
 | `lat`, `lon` | float | Coordenadas (grados decimales) |
 | `datosDesde` / `datosHasta` | date | Primer y último día con dato **definitivo** |
 | `diasConDatos` | int | Nº de días con observación definitiva |
-| `ultimoPorTipo` | object | Último récord batido de cada uno de los 4 tipos (o `null`) |
+| `ultimoPorTipo` | object | Último récord batido de cada uno de los 6 tipos (o `null`) |
 | `recientes15d` | object | Récords batidos en los últimos 15 días, por tipo |
-| `totalRecordsAbsolutos` | int | `totales.absolutoMax + totales.absolutoMin` |
-| `totalRecordsMensuales` | int | `totales.mensualMax + totales.mensualMin` |
-| `totales` | object | Récords batidos acumulados por tipo: `absolutoMax`, `absolutoMin`, `mensualMax`, `mensualMin` |
+| `totalRecordsAbsolutos` | int | `totales.absolutoMax + totales.absolutoMin + totales.absolutoFrio` |
+| `totalRecordsMensuales` | int | `totales.mensualMax + totales.mensualMin + totales.mensualFrio` |
+| `totales` | object | Récords batidos acumulados por tipo: `absolutoMax`, `absolutoMin`, `absolutoFrio`, `mensualMax`, `mensualMin`, `mensualFrio` |
 
 ```json
 {
@@ -124,9 +124,9 @@ Detalle de una estación: récords vigentes y el histórico de récords batidos.
 | Campo | Tipo | Descripción |
 |---|---|---|
 | (cabecera) | | `indicativo`, `nombre`, `provincia`, `altitud`, `lat`, `lon`, `datosDesde`, `datosHasta`, `diasConDatos`, `totales` (igual que en `stations.json`) |
-| `vigentes` | object | Récord **vigente** (el más alto jamás registrado): `absolutoMax`, `absolutoMin` |
+| `vigentes` | object | Récord **vigente**: `absolutoMax` y `absolutoMin` (los más altos jamás registrados) y `absolutoFrio` (el más bajo) |
 | `ultimoRecord` | object\\|null | Récord batido más reciente (cualquier tipo) |
-| `mensuales` | array[12] | Por mes (`mes` 1–12): `max` y `min` vigentes con su fecha. El récord mensual que coincide con el absoluto vigente lleva `abs: true` (clave omitida si es false) |
+| `mensuales` | array[12] | Por mes (`mes` 1–12): `max`, `min` y `frio` vigentes con su fecha. El récord mensual que coincide con el absoluto vigente lleva `abs: true` (clave omitida si es false) |
 | `eventos` | array | Timeline (desc por fecha) de la escalera completa de récords |
 | `sinDatos` | array | Huecos de cobertura de ≥@@HUECO_MIN@@ días: `{desde, hasta, dias}` |
 
@@ -135,7 +135,7 @@ Cada entrada de `eventos`:
 | Campo | Tipo | Descripción |
 |---|---|---|
 | `fecha` | date | Día del récord |
-| `tipo` | string | `absoluto-max` · `absoluto-min` · `mensual-max` · `mensual-min` |
+| `tipo` | string | `absoluto-max` · `absoluto-min` · `absoluto-frio` · `mensual-max` · `mensual-min` · `mensual-frio` |
 | `mes` | int\\|null | Mes 1–12 en los tipos mensuales; `null` en los absolutos |
 | `valor` | float | Temperatura del récord (°C) |
 | `valorAnterior` | float\\|null | Récord vigente justo antes; `null` si el evento no cuenta como batido |
@@ -188,12 +188,14 @@ orden de la tupla lo define `rowFields`.
 
 ```
 [ absolutoMax, absolutoMin, mensualMax, mensualMin,
-  estacionesConDatos, estacionesBatieronMax, estacionesBatieronMin ]
+  estacionesConDatos, estacionesBatieronMax, estacionesBatieronMin,
+  absolutoFrio, mensualFrio, estacionesBatieronFrio ]
 ```
 
-- `absolutoMax/Min`, `mensualMax/Min` → nº de récords batidos de ese tipo en el periodo.
+- `absolutoMax/Min/Frio`, `mensualMax/Min/Frio` → nº de récords batidos de ese tipo en el periodo
+  (las de frío van al final para no mover las posiciones anteriores).
 - `estacionesConDatos` → estaciones que reportaron temperatura (denominador).
-- `estacionesBatieronMax/Min` → estaciones que batieron ≥1 récord de máx / mín.
+- `estacionesBatieronMax/Min/Frio` → estaciones que batieron ≥1 récord de máx / mín. alta / mín. baja.
 
 `grupo_id` es `"total"` (nacional) o el slug de provincia (`"a-coruna"`, …).
 
@@ -224,11 +226,11 @@ provisionales).
 | Campo | Tipo | Descripción |
 |---|---|---|
 | `generadoEn` | datetime | Momento real de generación (ISO 8601 con offset) |
-| `topAbs` | `{max,min}` | Récords absolutos vigentes más altos (TMAX / TMIN) |
-| `topMes` | `{max,min}` | Como `topAbs` pero por mes calendario: `{ "1": [...], …, "12": [...] }` |
+| `topAbs` | `{max,min,frio}` | Récords absolutos vigentes más extremos: los más altos de TMAX y TMIN y los más bajos de TMIN (`frio`) |
+| `topMes` | `{max,min,frio}` | Como `topAbs` pero por mes calendario: `{ "1": [...], …, "12": [...] }` |
 | `recientes` | array | Récords batidos más recientes de toda la red (definitivos) |
-| `longevos` | `{max,min}` | Récords absolutos vigentes que llevan más tiempo sin superarse |
-| `mayorSalto` | array | Récords absolutos que más superaron al anterior (`salto = valor − valorAnterior`) |
+| `longevos` | `{max,min,frio}` | Récords absolutos vigentes que llevan más tiempo sin superarse |
+| `mayorSalto` | `{max,min,frio}` | Récords absolutos que más superaron al anterior (`salto = |valor − valorAnterior|`; en frío, hacia abajo) |
 | `masActivas` | object | Estaciones que más récords baten: `anio`, `esteAnio[]`, `ultimos12m[]` |
 
 Cada entrada de estación lleva (según la tabla): `ind`, `nombre`, `prov`, `alt`,
@@ -244,7 +246,7 @@ llevan `abs: true` cuando coinciden con el récord absoluto vigente de su estaci
   "topMes": { "max": { "1": ["…"], "7": [{ "ind": "5361X", "nombre": "MONTORO", "prov": "…", "alt": 155, "valor": 47.3, "fecha": "2017-07-13", "abs": true }] }, "min": { "…": [] } },
   "recientes": [{ "ind": "1387", "nombre": "…", "prov": "…", "tipo": "mensual-max", "mes": 6, "valor": 38.4, "valorAnterior": 37.9, "fecha": "2026-06-14", "provisional": false, "abs": true }],
   "longevos": { "max": ["…"], "min": ["…"] },
-  "mayorSalto": [{ "ind": "C419X", "nombre": "ADEJE", "prov": "…", "tipo": "absoluto-max", "valor": 44.0, "valorAnterior": 35.0, "salto": 9.0, "fecha": "1976-08-09" }],
+  "mayorSalto": { "max": [{ "ind": "C419X", "nombre": "ADEJE", "prov": "…", "tipo": "absoluto-max", "valor": 44.0, "valorAnterior": 35.0, "salto": 9.0, "fecha": "1976-08-09" }], "min": [...], "frio": [...] },
   "masActivas": { "anio": 2026, "esteAnio": [{ "ind": "…", "nombre": "…", "prov": "…", "n": 12 }], "ultimos12m": ["…"] }
 }
 ```
@@ -256,15 +258,21 @@ provisionales se excluyen (muchos no se confirman). Ver más abajo.
 
 ## Cómo se calcula un récord
 
-Siempre se busca **el valor más alto** (es un proyecto sobre calor):
+Tres familias, cada una con su récord absoluto y su récord mensual:
 
 - **`absoluto-max`** → la TMAX más alta jamás registrada (el día más caluroso).
-- **`absoluto-min`** → la TMIN más alta jamás registrada (la **noche más cálida**; *no* la más fría).
-- **`mensual-max` / `mensual-min`** → lo mismo, segmentado por mes calendario.
+- **`absoluto-min`** → la TMIN más alta jamás registrada (la **noche más cálida**).
+- **`absoluto-frio`** → la TMIN más **baja** jamás registrada (la **noche más fría**).
+- **`mensual-max` / `mensual-min` / `mensual-frio`** → lo mismo, segmentado por mes calendario.
+
+En `max` y `min` un récord se bate hacia arriba; en `frio`, hacia abajo (su
+`valorAnterior` es el mínimo previo). Todas las reglas siguientes valen igual
+para las tres familias.
 
 Reglas:
 
-- **Empates no cuentan**: un récord se bate solo si es **estrictamente superior**.
+- **Empates no cuentan**: un récord se bate solo si es **estrictamente mejor**
+  (superior, o inferior en `frio`).
 - **Vigente vs. batido**: el récord *vigente* es el valor más alto en curso
   (en `vigentes` / `mensuales`). Un récord *batido* es un evento que superó al
   anterior (en `eventos` y en los `totales`).

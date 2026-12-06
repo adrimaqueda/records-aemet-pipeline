@@ -16,7 +16,8 @@ Convenciones:
     récord vigente siempre tiene su punto en el timeline (gráfico nunca vacío).
   - `vigentes.absolutoMax`: TMAX más alta jamás registrada (día más caluroso).
   - `vigentes.absolutoMin`: TMIN más alta jamás registrada (noche más cálida).
-  - `mensuales`: 12 entradas (una por mes) con max/min vigentes y su fecha. El
+  - `vigentes.absolutoFrio`: TMIN más baja jamás registrada (noche más fría).
+  - `mensuales`: 12 entradas (una por mes) con max/min/frio vigentes y su fecha. El
     récord mensual que coincide con el absoluto vigente lleva `abs: true`.
   - `sinDatos`: huecos de cobertura interiores de ≥ `HUECO_MIN_DIAS` días, como
     intervalos `{desde, hasta, dias}`, para pintar un overlay sobre los gráficos.
@@ -42,14 +43,17 @@ from extremos.logconf import setup_logging
 log = logging.getLogger("extremos.export")
 
 TIPO_KEY = {
-    "absoluto-max": "absolutoMax",
-    "absoluto-min": "absolutoMin",
-    "mensual-max":  "mensualMax",
-    "mensual-min":  "mensualMin",
+    "absoluto-max":  "absolutoMax",
+    "absoluto-min":  "absolutoMin",
+    "absoluto-frio": "absolutoFrio",
+    "mensual-max":   "mensualMax",
+    "mensual-min":   "mensualMin",
+    "mensual-frio":  "mensualFrio",
 }
-# Familia de cada tipo, para marcar `abs` en los mensuales.
-FAMILIA = {"absoluto-max": "max", "absoluto-min": "min",
-           "mensual-max": "max", "mensual-min": "min"}
+# Familias: max (día más caluroso), min (noche más cálida), frio (noche más fría).
+FAMILIAS = ("max", "min", "frio")
+# Familia de cada tipo ("absoluto-frio" → "frio"), para marcar `abs` en los mensuales.
+FAMILIA = {tipo: tipo.split("-", 1)[1] for tipo in TIPO_KEY}
 
 
 def write_json(path: Path, payload: Any) -> None:
@@ -155,9 +159,9 @@ def _vigentes(eventos: list[tuple]) -> tuple[dict[str, Any], list[dict[str, Any]
     lleva `abs: true` si cae el mismo día que el absoluto vigente de su familia
     (el mes en que se fijó el máximo/mínimo histórico).
     """
-    vigentes: dict[str, Any] = {"absolutoMax": None, "absolutoMin": None}
+    vigentes: dict[str, Any] = {"absolutoMax": None, "absolutoMin": None, "absolutoFrio": None}
     abs_fecha: dict[str, date] = {}
-    mensuales = [{"mes": m, "max": None, "min": None} for m in range(1, 13)]
+    mensuales = [{"mes": m, **dict.fromkeys(FAMILIAS)} for m in range(1, 13)]
     for fecha, tipo, mes, valor, _va, _dias, provisional in eventos:
         fam = FAMILIA[tipo]
         if mes is None:
@@ -167,7 +171,7 @@ def _vigentes(eventos: list[tuple]) -> tuple[dict[str, Any], list[dict[str, Any]
         elif mensuales[mes - 1][fam] is None:
             mensuales[mes - 1][fam] = _record(fecha, valor, provisional)
     for m in mensuales:
-        for fam in ("max", "min"):
+        for fam in FAMILIAS:
             if m[fam] and m[fam]["fecha"] == _iso(abs_fecha.get(fam)):
                 m[fam]["abs"] = True
     return vigentes, mensuales
@@ -224,8 +228,8 @@ def main(argv: list[str] | None = None) -> None:
             **cabecera,
             "ultimoPorTipo": r["ultimoPorTipo"],
             "recientes15d": r["recientes15d"],
-            "totalRecordsAbsolutos": tot["absolutoMax"] + tot["absolutoMin"],
-            "totalRecordsMensuales": tot["mensualMax"] + tot["mensualMin"],
+            "totalRecordsAbsolutos": tot["absolutoMax"] + tot["absolutoMin"] + tot["absolutoFrio"],
+            "totalRecordsMensuales": tot["mensualMax"] + tot["mensualMin"] + tot["mensualFrio"],
             "totales": tot,
         })
         vigentes, mensuales = _vigentes(evs)
