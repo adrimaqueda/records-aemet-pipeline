@@ -36,6 +36,7 @@ from typing import Any
 import duckdb
 
 from extremos import dataset_card
+from extremos import calidad
 from extremos.config import HUECO_MIN_DIAS, OUTPUTS_DIR
 from extremos.db import connect
 from extremos.logconf import setup_logging
@@ -192,6 +193,30 @@ def _timeline(eventos: list[tuple]) -> list[dict[str, Any]]:
     return out
 
 
+def _descartes(con: duckdb.DuckDBPyConnection) -> None:
+    """Lecturas que el control de calidad deja fuera de los récords (calidad.py)."""
+    rows = con.execute("""
+        SELECT d.indicativo, s.nombre, s.provincia, d.fecha, d.var, d.valor, d.motivo
+        FROM obs_descartes d LEFT JOIN stations s USING (indicativo)
+        ORDER BY d.fecha DESC, d.indicativo, d.var
+    """).fetchall()
+    write_json(OUTPUTS_DIR / "descartes.json", {
+        "criterios": {
+            "picoC": calidad.QC_PICO_C,
+            "vecinosBajadaC": calidad.QC_VECINOS_BAJADA_C,
+            "vecinosSubidaC": calidad.QC_VECINOS_SUBIDA_C,
+            "radioKm": calidad.QC_RADIO_KM, "desnivelM": calidad.QC_DESNIVEL_M,
+            "minVecinos": calidad.QC_MIN_VECINOS,
+        },
+        "descartes": [
+            {"ind": ind, "nombre": nom, "prov": prov, "fecha": _iso(f),
+             "var": var, "valor": val, "motivo": motivo}
+            for (ind, nom, prov, f, var, val, motivo) in rows
+        ],
+    })
+    log.info("descartes.json escrito (%d lecturas)", len(rows))
+
+
 def main(argv: list[str] | None = None) -> None:
     setup_logging()
     p = argparse.ArgumentParser(description="Genera JSONs en outputs/")
@@ -255,6 +280,8 @@ def main(argv: list[str] | None = None) -> None:
         log.info("Fichas de estaciones ya inactivas borradas: %d", len(viejas))
     log.info("stations.json y %d fichas de estación escritos en %s/",
              len(summary), OUTPUTS_DIR)
+
+    _descartes(con)
 
     # Tarjeta del dataset: publish la sube con las cifras de esta misma pasada.
     dataset_card.write(con, OUTPUTS_DIR)

@@ -58,6 +58,7 @@ from extremos.config import (
     RECORD_GAP_RESET_DAYS,
     RECORD_WARMUP_DAYS,
 )
+from extremos import calidad
 from extremos.db import connect
 from extremos.logconf import setup_logging
 
@@ -113,14 +114,20 @@ base AS (
         o.fecha,
         sg.seg_id,
         EXTRACT(MONTH FROM o.fecha)::INTEGER AS mes,
-        o.tmax,
-        o.tmin,
+        -- Las lecturas que descarta el control de calidad (calidad.py) cuentan
+        -- como si faltasen.
+        CASE WHEN qmax.var IS NULL THEN o.tmax END AS tmax,
+        CASE WHEN qmin.var IS NULL THEN o.tmin END AS tmin,
         -- Madura cuando han pasado ≥ RECORD_WARMUP_DAYS desde el primer día del
         -- segmento de cobertura actual (inicio de la serie o reanudación).
         o.fecha >= MIN(o.fecha) OVER (PARTITION BY o.indicativo, sg.seg_id)
                    + INTERVAL '{RECORD_WARMUP_DAYS}' DAY AS maduro
     FROM observations o
     JOIN segmentos sg USING (indicativo, fecha)
+    LEFT JOIN obs_descartes qmax
+        ON qmax.indicativo = o.indicativo AND qmax.fecha = o.fecha AND qmax.var = 'tmax'
+    LEFT JOIN obs_descartes qmin
+        ON qmin.indicativo = o.indicativo AND qmin.fecha = o.fecha AND qmin.var = 'tmin'
 ),
 serie AS (
     -- `signo` orienta cada categoría para que "mejor récord" sea siempre "mayor
@@ -206,6 +213,9 @@ WHERE e.valor_anterior IS NOT NULL
   -- categoría (p. ej. frio) todo su histórico sería "nuevo" y el aviso diría
   -- que se han batido decenas de miles de récords de golpe.
   AND e.tipo IN (SELECT DISTINCT tipo FROM _prev_events)
+  -- Solo fechas recientes: si cambia el control de calidad y aflora un récord
+  -- histórico que antes tapaba una lectura errónea, no es un récord "de hoy".
+  AND e.fecha >= CURRENT_DATE - INTERVAL 90 DAY
   AND NOT EXISTS (
       SELECT 1 FROM _prev_events p
       WHERE p.indicativo = e.indicativo
@@ -249,6 +259,7 @@ def compute(con: duckdb.DuckDBPyConnection) -> None:
             WHERE valor_anterior IS NOT NULL
         """)
 
+    calidad.compute(con)
     log.info("Calculando record_events…")
     con.execute(RECORD_EVENTS_SQL)
     if prev_exists:

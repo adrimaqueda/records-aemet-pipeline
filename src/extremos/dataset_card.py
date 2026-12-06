@@ -68,6 +68,7 @@ stations.json              # array, 1 entrada por estación activa (resumen para
 stations/{indicativo}.json # detalle por estación: récords vigentes + timeline
 stats.json                 # agregados anuales y mensuales (nacional y por provincia)
 rankings.json              # clasificaciones (top absolutos, longevos, mayores saltos, …)
+descartes.json             # lecturas que el control de calidad deja fuera de los récords
 ```
 
 Codificación UTF-8, JSON minificado (sin espacios). El `{indicativo}` es el
@@ -256,6 +257,34 @@ provisionales se excluyen (muchos no se confirman). Ver más abajo.
 
 ---
 
+## `descartes.json`
+
+Lecturas (TMIN o TMAX de un día) que el **control de calidad** deja fuera del
+cálculo de récords: cuentan como si faltasen. El dato original no se toca.
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `criterios` | object | Umbrales en uso: `picoC`, `vecinosBajadaC`, `vecinosSubidaC`, `radioKm`, `desnivelM`, `minVecinos` |
+| `descartes[]` | array | `ind`, `nombre`, `prov`, `fecha`, `var` (`tmin`/`tmax`), `valor`, `motivo` |
+
+`motivo`:
+
+- **`fisico`** → fuera de rango físico (TMAX ∉ [−35, 50], TMIN ∉ [−40, 40]) o
+  mínima por encima de la máxima (se descartan las dos).
+- **`aislado`** → pico de un solo día, en un sentido que podría fijar un récord
+  (TMAX hacia arriba, TMIN hacia arriba o abajo), que ninguna estación vecina
+  acompaña. Las tres condiciones a la vez: (1) se aparta ≥ `picoC` °C de la
+  media del día anterior y el siguiente; (2) hay ≥ `minVecinos` estaciones a
+  ≤ `radioKm` km y ≤ `desnivelM` m de desnivel con dato ese día; (3) su anomalía
+  (frente a la media de la estación en ese mes) supera a la de la vecina más
+  extrema en el mismo sentido por ≥ `vecinosBajadaC` °C (picos hacia abajo) o
+  ≥ `vecinosSubidaC` °C (hacia arriba, más exigente porque hay calor real muy
+  local: foehn, terral, calima). Basta con que una vecina acompañe el pico para
+  que el dato se quede. Sin vecinas suficientes no se aplica.
+- **`manual`** → revisado a mano.
+
+---
+
 ## Cómo se calcula un récord
 
 Tres familias, cada una con su récord absoluto y su récord mensual:
@@ -336,6 +365,9 @@ exacto de la última generación.
   reportados en los últimos 12 meses); `stats.json` cubre el histórico completo.
 - Los récords se calculan **por estación**, no son récords provinciales ni
   nacionales homologados por AEMET.
+- El control de calidad (ver `descartes.json`) es conservador: quita picos de un
+  día claramente erróneos, pero un error que dura varios días o en una estación
+  sin vecinas puede seguir fijando un récord.
 """
 
 
@@ -365,8 +397,9 @@ def _figures(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
         "@@BATIDOS@@": batidos_es,
         "@@PROVINCIAS@@": str(len(PROVINCIA_NAMES)),
         "@@HUECO_MIN@@": str(HUECO_MIN_DIAS),
-        # stations.json + stats.json + rankings.json + una ficha por estación activa.
-        "@@NFICHEROS@@": str(activas + 3),
+        # stations.json + stats.json + rankings.json + descartes.json + una ficha
+        # por estación activa.
+        "@@NFICHEROS@@": str(activas + 4),
         "@@GENERADO@@": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
 
