@@ -32,12 +32,13 @@ import logging
 from datetime import date, timedelta
 
 import duckdb
+import httpx
 import polars as pl
 
 from extremos import webcsv
 from extremos.aemet import AemetClient
 from extremos.config import PROVISIONAL_MAX_AGE_DAYS
-from extremos.db import connect, last_definitive_date
+from extremos.db import connect, last_definitive_date, registered
 from extremos.logconf import setup_logging
 from extremos.parsing import normalize_hourly
 
@@ -107,8 +108,7 @@ def _insert_provisional(con: duckdb.DuckDBPyConnection, agg: pl.DataFrame) -> in
     de TODO lo visto entre pasadas y fuentes. El `WHERE` del `DO UPDATE` deja
     intactas las filas definitivas. Devuelve las filas escritas.
     """
-    con.register("incoming_prov", agg)
-    try:
+    with registered(con, "incoming_prov", agg):
         return con.execute("""
             INSERT INTO observations (indicativo, fecha, tmin, tmax, provisional)
             SELECT indicativo, fecha, tmin, tmax, TRUE FROM incoming_prov
@@ -117,8 +117,6 @@ def _insert_provisional(con: duckdb.DuckDBPyConnection, agg: pl.DataFrame) -> in
                 tmin = least(observations.tmin, excluded.tmin)
             WHERE observations.provisional
         """).fetchone()[0]
-    finally:
-        con.unregister("incoming_prov")
 
 
 def _ingest(con: duckdb.DuckDBPyConnection, fuente: str, agg: pl.DataFrame) -> None:
@@ -161,6 +159,9 @@ def main(argv: list[str] | None = None) -> None:
             raw = client.realtime_observations()
         log.info("  %d registros horarios", len(raw))
         _ingest(con, "horario", _aggregate_hourly(raw))
+    except httpx.HTTPError as e:
+        # 401/500 intermitentes de AEMET: aviso de una línea, sin traceback.
+        log.warning("Horario de OpenData no disponible (%s); se omite en esta ejecución.", e)
     except Exception:
         log.exception("Fallo en el horario de OpenData; se omite en esta ejecución.")
 

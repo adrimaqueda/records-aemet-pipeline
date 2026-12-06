@@ -240,6 +240,15 @@ def main(argv: list[str] | None = None) -> None:
         })
 
     write_json(OUTPUTS_DIR / "stations.json", summary)
+
+    # Fichas de estaciones que han dejado de estar activas: sin esto se quedaban
+    # en outputs/ y publish las volvía a subir a HF en cada pasada.
+    activas = {e[0] for e in estaciones}
+    viejas = [f for f in (OUTPUTS_DIR / "stations").glob("*.json") if f.stem not in activas]
+    for f in viejas:
+        f.unlink()
+    if viejas:
+        log.info("Fichas de estaciones ya inactivas borradas: %d", len(viejas))
     log.info("stations.json y %d fichas de estación escritos en %s/",
              len(summary), OUTPUTS_DIR)
 

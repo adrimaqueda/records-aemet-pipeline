@@ -22,7 +22,6 @@ from tenacity import (
     retry,
     retry_if_exception,
     retry_if_exception_type,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -68,6 +67,19 @@ def _should_retry(exc: BaseException) -> bool:
     if isinstance(exc, AemetNoData):
         return False
     return isinstance(exc, (httpx.HTTPError, AemetError))
+
+
+def _aemet_stop(retry_state: Any) -> bool:
+    """7 intentos como máximo; 2 si es un 4xx (que no sea 429).
+
+    AEMET devuelve 401 intermitentes con la clave buena: reintentarlos 7 veces
+    con backoff costaba ~2 min por llamada y casi nunca servía; la siguiente
+    pasada del cron los recupera.
+    """
+    exc = retry_state.outcome.exception() if retry_state.outcome else None
+    if isinstance(exc, httpx.HTTPStatusError) and 400 <= exc.response.status_code < 500:
+        return retry_state.attempt_number >= 2
+    return retry_state.attempt_number >= 7
 
 
 def _retry_after_seconds(resp: httpx.Response) -> float | None:
@@ -136,7 +148,7 @@ class AemetClient:
 
     @retry(
         reraise=True,
-        stop=stop_after_attempt(7),
+        stop=_aemet_stop,
         wait=_aemet_wait,
         retry=retry_if_exception(_should_retry),
     )
@@ -163,7 +175,7 @@ class AemetClient:
 
     @retry(
         reraise=True,
-        stop=stop_after_attempt(7),
+        stop=_aemet_stop,
         wait=_aemet_wait,
         retry=retry_if_exception_type(httpx.HTTPError),
     )

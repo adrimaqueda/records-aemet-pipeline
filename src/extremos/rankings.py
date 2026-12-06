@@ -276,7 +276,7 @@ def _mas_activas(con: duckdb.DuckDBPyConnection, where: str, params: list[Any]) 
 
 
 def build(con: duckdb.DuckDBPyConnection) -> dict[str, Any]:
-    anio_max = con.execute("SELECT EXTRACT(year FROM MAX(fecha))::INTEGER FROM record_events").fetchone()[0]
+    anio_max = con.execute("SELECT EXTRACT(year FROM MAX(fecha))::INTEGER FROM record_events WHERE NOT provisional").fetchone()[0]
     # Fecha del absoluto vigente por estación, para marcar `abs` en los mensuales.
     abs_fechas = _abs_vigente_fechas(con)
 

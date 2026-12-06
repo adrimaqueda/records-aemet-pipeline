@@ -6,6 +6,8 @@ y las de progreso de los backfills. Las derivadas (`record_events`,
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 
 import duckdb
@@ -78,3 +80,20 @@ def last_definitive_date(con: duckdb.DuckDBPyConnection) -> date | None:
     return con.execute(
         "SELECT MAX(fecha) FROM observations WHERE NOT provisional"
     ).fetchone()[0]
+
+
+@contextmanager
+def registered(con: duckdb.DuckDBPyConnection, name: str, df: object) -> Iterator[None]:
+    """Expone `df` como vista `name` mientras dura el bloque.
+
+    Desde DuckDB 2.0, `register`/`unregister` fallan (ResourceInUseException) si
+    la conexión tiene un resultado a medio leer, p. ej. tras un `fetchone()`;
+    `complete()` lo da por terminado antes de cada uno.
+    """
+    con.complete()
+    con.register(name, df)
+    try:
+        yield
+    finally:
+        con.complete()
+        con.unregister(name)

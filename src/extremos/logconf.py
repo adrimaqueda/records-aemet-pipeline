@@ -7,9 +7,10 @@ import time
 from contextlib import contextmanager
 from typing import Iterator
 
-# Librerías que loguean cada petición HTTP a nivel INFO; a WARNING no ensucian
+# Librerías que loguean cada petición HTTP a nivel INFO (huggingface_hub 2 usa
+# httpx2/httpcore2; el cliente de AEMET, httpx); a WARNING no ensucian
 # los logs del cron. Se silencian siempre, las use o no cada comando.
-_NOISY_LOGGERS = ("httpx", "httpcore", "urllib3", "huggingface_hub")
+_NOISY_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "urllib3", "huggingface_hub")
 
 log = logging.getLogger("extremos.run")
 

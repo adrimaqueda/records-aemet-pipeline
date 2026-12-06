@@ -55,13 +55,16 @@ def fetch_range(con: duckdb.DuckDBPyConnection, client: AemetClient,
             # AEMET aún no ha publicado el definitivo de ese día. Normal.
             log.info("  · sin datos definitivos todavía para %s..%s; sigo", ini, fin)
             continue
-        except AemetError as e:
-            # 429 tras agotar reintentos, estado raro…: el mensaje ya lo explica.
-            log.warning("  · fallo AEMET en %s..%s: %s; sigo", ini, fin, e)
-            continue
+        except (AemetError, httpx.HTTPError) as e:
+            # 429 tras agotar reintentos, 401/500 de AEMET, red…: el mensaje ya lo
+            # explica y no hace falta traceback.
+            # Se corta aquí: si un chunk posterior entrase, MAX(fecha) avanzaría y
+            # este hueco no se volvería a pedir nunca. La siguiente pasada reintenta.
+            log.warning("  · fallo AEMET en %s..%s: %s; lo reintenta la siguiente pasada", ini, fin, e)
+            break
         except Exception:
-            log.exception("Fallo inesperado en chunk %s..%s, sigo con el siguiente", ini, fin)
-            continue
+            log.exception("Fallo inesperado en chunk %s..%s; lo reintenta la siguiente pasada", ini, fin)
+            break
         n = insert_observations(con, normalize_observations(raw))
         total += n
         log.info("  ✓ %d observaciones", n)

@@ -10,6 +10,8 @@ from __future__ import annotations
 import duckdb
 import polars as pl
 
+from extremos.db import registered
+
 OBS_SCHEMA = {
     "indicativo": pl.Utf8, "fecha": pl.Utf8,
     "tmed": pl.Float64, "tmin": pl.Float64, "tmax": pl.Float64,
@@ -28,11 +30,8 @@ STATION_SCHEMA = {
 
 def insert_df(con: duckdb.DuckDBPyConnection, table: str, df: pl.DataFrame) -> None:
     """INSERT OR REPLACE de un DataFrame en una tabla con PK."""
-    con.register("incoming", df)
-    try:
+    with registered(con, "incoming", df):
         con.execute(f"INSERT OR REPLACE INTO {table} BY NAME SELECT * FROM incoming")
-    finally:
-        con.unregister("incoming")
 
 
 def insert_observations(con: duckdb.DuckDBPyConnection, rows: list[dict]) -> int:
