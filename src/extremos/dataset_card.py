@@ -58,7 +58,7 @@ provincia); **no** es un dump crudo de observaciones.
 | Cobertura temporal | **@@ANIO_MIN@@ – @@ANIO_MAX@@** (definitivo hasta @@HASTA@@) |
 | Récords batidos contabilizados | **@@BATIDOS@@** |
 | Ámbitos de los agregados | 1 nacional + **@@PROVINCIAS@@ provincias** |
-| Ficheros | @@NFICHEROS@@ JSON (~22 MB) |
+| Ficheros | @@NFICHEROS@@ JSON (~27 MB) |
 | Actualización | 2×/día (09:00 y 21:00, hora peninsular) |
 
 ## Ficheros
@@ -360,7 +360,7 @@ exacto de la última generación.
 ## Limitaciones
 
 - Solo **temperatura** (TMAX/TMIN); no incluye precipitación, viento, etc.
-- Histórico desde **@@ANIO_MIN@@**; antes la cobertura es anecdótica.
+- Histórico desde **@@ANIO_MIN@@**, pero antes de 1975 solo de una parte de las estaciones.
 - `stations.json` y las fichas incluyen solo estaciones **activas** (≥180 días
   reportados en los últimos 12 meses); `stats.json` cubre el histórico completo.
 - Los récords se calculan **por estación**, no son récords provinciales ni
@@ -384,7 +384,8 @@ def _figures(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
     ).fetchone()
     hasta = con.execute("SELECT MAX(datos_hasta) FROM station_coverage").fetchone()[0]
     batidos = con.execute(
-        "SELECT COUNT(*) FROM record_events WHERE valor_anterior IS NOT NULL"
+        "SELECT COUNT(*) FROM record_events "
+        "WHERE valor_anterior IS NOT NULL AND NOT provisional"
     ).fetchone()[0]
     # Separador de millares estilo español (1.234.567).
     batidos_es = f"{batidos:,}".replace(",", ".")

@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime
 
+from extremos.config import REVIEW_DAYS
 from extremos.logconf import Run, setup_logging
 
 log = logging.getLogger("extremos.daily")
@@ -84,8 +85,12 @@ def main() -> None:
         with run.step("fetch"):
             # El inventario cambia muy poco y AEMET lo falla a menudo (2 min de
             # reintentos): se refresca solo en la pasada de la mañana.
-            fetch.main(["--refresh-stations"] if datetime.now().hour < 12 else [])
-        with run.step("provisional (horario + web)"):
+            # También el repaso de los días que AEMET corrige tras publicarlos.
+            fetch.main(
+                ["--refresh-stations", "--review-days", str(REVIEW_DAYS)]
+                if datetime.now().hour < 12 else []
+            )
+        with run.step("provisional"):
             provisional.main([])
         with run.step("records"):
             records.main([])

@@ -50,7 +50,7 @@ uv run extremos-daily        # fetch + provisional + records + stats + rankings 
 
 | Qué | Tamaño | Dónde |
 |---|---|---|
-| JSONs de la app (`stations.json`, `stats.json`, `rankings.json`, `stations/*.json`) | ~28 MB | dataset HF **público** `EXTREMOS_HF_REPO`, servido por `resolve/main` |
+| JSONs de la app (`stations.json`, `stats.json`, `rankings.json`, `descartes.json`, `stations/*.json`) | ~27 MB | dataset HF **público** `EXTREMOS_HF_REPO`, servido por `resolve/main` |
 | `aemet.duckdb` (base de trabajo) | ~400 MB | **solo en la Pi** (gitignored); reconstruible |
 | Backup de la DuckDB (parquet ZSTD de tablas fuente) | ~85 MB | dataset HF **privado** `EXTREMOS_HF_DB_REPO` |
 
@@ -61,7 +61,7 @@ La app lee de HF en producción vía `VITE_DATA_BASE_URL` →
 
 El backup **no** sube los ~400 MB del `.duckdb`. Exporta solo las tablas fuente
 (`observations`, `stations`, `backfill_progress`, `historico_progress`) a Parquet
-ZSTD (~85 MB); las derivadas (`record_events`, `station_coverage`) se recalculan
+ZSTD (~85 MB); las derivadas (`record_events`, `station_coverage`…) se recalculan
 con `records`.
 
 ```bash
@@ -84,21 +84,11 @@ uv run extremos-daily             # rellena el hueco, recalcula, exporta y publi
 
 AEMET publica el diario climatológico con varios días de retraso (~4 según su
 FAQ oficial). Para no dejar el mapa "congelado" esos días, `extremos-provisional`
-combina dos fuentes y las inserta en `observations` con `provisional = TRUE`:
-
-1. la observación **horaria** de OpenData (`/observacion/convencional/todas`),
-   agregada a `tmax`/`tmin` por día (hora local de Madrid). Ojo: aunque AEMET
-   documenta 24 h, en la práctica devuelve ~12-13 h, así que las dos pasadas del
-   cron cubren el día justo y sin margen;
-2. los **CSV de resumen diario de la web** (`webcsv.py`, www.aemet.es, sin
-   api_key): extremos del día completo de los últimos 7 días más el día en
-   curso, ~830 estaciones por petición. Repara pasadas perdidas del horario y
-   sigue vivo cuando OpenData se cae (host distinto). El CSV no trae indicativo:
-   el mapeo (nombre, provincia) → indicativo se scrapea del HTML del resumen y
-   se cachea en `data/web_station_map.json`.
-
-Ambas fuentes acumulan sobre la misma fila con merge `GREATEST`/`LEAST`. Esas
-filas:
+agrega a `tmax`/`tmin` por día (hora local de Madrid) la observación **horaria** de
+OpenData (`/observacion/convencional/todas`) y la inserta en `observations` con
+`provisional = TRUE`. Ojo: aunque AEMET documenta 24 h, en la práctica devuelve
+~12-13 h, así que las dos pasadas del cron cubren el día justo y sin margen. Cada
+pasada acumula sobre la misma fila con merge `GREATEST`/`LEAST`. Esas filas:
 
 - nunca pisan un dato definitivo (anti-join por PK `indicativo, fecha`);
 - son reemplazadas por el diario definitivo cuando llega (con `provisional = FALSE`);
@@ -125,7 +115,11 @@ Para que esto funcione, la ventana incremental de `fetch` se calcula solo sobre
 fechas **definitivas** (ignora los provisionales), de modo que siempre vuelve a
 bajar el diario del hueco y reemplaza a los provisionales.
 
-Como la API horaria sólo cubre 24 h, cada pasada añade el día (parcial) más
+AEMET sigue añadiendo estaciones y corrigiendo valores después de publicar un
+día, así que la pasada de la mañana vuelve a bajar los últimos `REVIEW_DAYS`
+días (30) ya definitivos.
+
+Como la API horaria sólo cubre ~12-13 h, cada pasada añade el día (parcial) más
 reciente; el hueco de varios días se cubre de forma incremental ejecutando el cron.
 
 ## Programación (cron)
@@ -147,7 +141,7 @@ proyecto (el `.env` lo carga `config.py`).
 
 AEMET no publica a una hora fija (la periodicidad declarada es "continuamente"),
 así que para el dato **definitivo** la hora es indiferente. Las dos pasadas
-existen sobre todo por el **provisional**: la API horaria sólo da 24 h, de modo
+existen sobre todo por el **provisional**: la API horaria sólo da ~12-13 h, de modo
 que correr a las 09:00 y 21:00 hace que cada día natural quede bien cubierto entre
 pasadas, y los extremos de un mismo día se **acumulan** (merge, no reemplazo), con
 lo que el `tmax` de la tarde y el `tmin` de la madrugada se capturan ambos.
@@ -167,8 +161,8 @@ records-aemet-pipeline/
 │   ├── backfill.py           # carga inicial 1975→hoy desde HF datania
 │   ├── backfill_historico.py # histórico previo a 1975, estación a estación (one-shot)
 │   ├── fetch.py              # incremental contra AEMET (diario definitivo)
-│   ├── provisional.py        # récords provisionales (horario + CSV web)
-│   ├── webcsv.py             # extremos diarios desde los CSV de www.aemet.es
+│   ├── provisional.py        # récords provisionales (horario de OpenData)
+│   ├── calidad.py            # descarta lecturas erróneas antes de calcular récords
 │   ├── records.py            # cómputo de récords (SQL)
 │   ├── stats.py              # agregados para la página /datos (stats.json)
 │   ├── rankings.py           # clasificaciones para la página /datos (rankings.json)

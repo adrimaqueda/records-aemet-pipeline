@@ -3,6 +3,7 @@
 Salida en `outputs/`:
   stations.json                 -- array, una entrada por estación activa (para el mapa)
   stations/{indicativo}.json    -- detalle por estación: vigentes + timeline de eventos
+  descartes.json                -- lecturas excluidas por el control de calidad
   README.md                     -- tarjeta del dataset HF (ver dataset_card.py)
 
 Convenciones:
@@ -35,8 +36,7 @@ from typing import Any
 
 import duckdb
 
-from extremos import dataset_card
-from extremos import calidad
+from extremos import calidad, dataset_card
 from extremos.config import HUECO_MIN_DIAS, OUTPUTS_DIR
 from extremos.db import connect
 from extremos.logconf import setup_logging

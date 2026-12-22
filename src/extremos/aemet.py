@@ -21,7 +21,6 @@ import httpx
 from tenacity import (
     retry,
     retry_if_exception,
-    retry_if_exception_type,
     wait_exponential,
 )
 
@@ -98,6 +97,21 @@ def _retry_after_seconds(resp: httpx.Response) -> float | None:
         return None
 
 
+def _check_429(resp: httpx.Response, donde: str) -> None:
+    if resp.status_code == 429:
+        raise AemetRateLimit(
+            f"429 Too Many Requests en {donde}", retry_after=_retry_after_seconds(resp)
+        )
+
+
+def _json(texto: str, donde: str) -> Any:
+    """Parsea el JSON; si AEMET manda otra cosa (su HTML de mantenimiento), AemetError."""
+    try:
+        return json.loads(texto)
+    except ValueError as e:
+        raise AemetError(f"AEMET no devolvió JSON en {donde}: {texto[:60]!r}") from e
+
+
 def _aemet_wait(retry_state: Any) -> float:
     """Backoff exponencial, salvo que AEMET indique Retry-After en un 429."""
     exc = retry_state.outcome.exception() if retry_state.outcome else None
@@ -156,13 +170,9 @@ class AemetClient:
         """Primera llamada: devuelve la URL firmada de los datos."""
         self._limiter.acquire()
         r = self._client.get(path)
-        if r.status_code == 429:
-            raise AemetRateLimit(
-                f"429 Too Many Requests en {path}",
-                retry_after=_retry_after_seconds(r),
-            )
+        _check_429(r, path)
         r.raise_for_status()
-        body = r.json()
+        body = _json(r.text, path)
         estado = body.get("estado")
         if estado == 404:
             raise AemetNoData(f"AEMET 404 (sin datos) en {path}: {body.get('descripcion')}")
@@ -177,7 +187,7 @@ class AemetClient:
         reraise=True,
         stop=_aemet_stop,
         wait=_aemet_wait,
-        retry=retry_if_exception_type(httpx.HTTPError),
+        retry=retry_if_exception(_should_retry),
     )
     def _fetch_payload(self, url: str) -> Any:
         """Segunda llamada: descarga el JSON real desde la URL firmada.
@@ -187,8 +197,14 @@ class AemetClient:
         """
         self._limiter.acquire()
         r = httpx.get(url, timeout=120.0)
+        _check_429(r, "la descarga de datos")
         r.raise_for_status()
-        return json.loads(r.content.decode("latin-1"))
+        payload = _json(r.content.decode("latin-1"), "la descarga de datos")
+        if isinstance(payload, dict) and payload.get("estado") == 404:
+            raise AemetNoData(f"AEMET 404 (sin datos): {payload.get('descripcion')}")
+        if not isinstance(payload, list):  # {"estado": …, "descripcion": …}
+            raise AemetError(f"AEMET devolvió un error en vez de datos: {str(payload)[:120]}")
+        return payload
 
     def get(self, path: str) -> Any:
         """Patrón completo en dos pasos."""
@@ -224,11 +240,10 @@ class AemetClient:
         """Observación convencional reciente de todas las estaciones.
 
         Devuelve registros horarios (`idema`, `fint` en UTC, `ta`, `tamax`,
-        `tamin`, …). Es una de las fuentes de récords provisionales mientras
+        `tamin`, …). Es la fuente de los récords provisionales mientras
         AEMET publica el diario definitivo (con ~4-5 días de retraso). Ojo: AEMET
         documenta "últimas 24 horas", pero en la práctica devuelve ~12-13 h
         (medido 2026-07-12; ~9.5k registros ≈ 12 h × ~800 estaciones también en
-        los logs de días previos). La ventana completa del día la cubre el CSV
-        web de resúmenes (`webcsv.py`).
+        los logs de días previos).
         """
         return self.get("/api/observacion/convencional/todas")

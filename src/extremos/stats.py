@@ -1,6 +1,6 @@
 """Agregados anuales y mensuales para la página /datos de la app.
 
-Salida: pipeline/outputs/stats.json
+Salida: outputs/stats.json
 
 Cada "grupo" representa un ámbito de análisis:
   - "total"         → todas las estaciones del país.

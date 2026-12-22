@@ -1,8 +1,9 @@
 """Publica los JSONs de `outputs/` en el dataset de HuggingFace que lee la app.
 
-Solo viajan a HF los JSONs ligeros (~28 MB): `stations.json`, `stats.json`,
-`rankings.json` y los `stations/{indicativo}.json`. La DuckDB pesada (342 MB) se
-queda en la Pi; su respaldo va aparte y comprimido (ver `backup.py`).
+Solo viajan a HF los JSONs ligeros (~27 MB): `stations.json`, `stats.json`,
+`rankings.json`, `descartes.json` y los `stations/{indicativo}.json`, más la
+tarjeta (`README.md`). La DuckDB pesada (~400 MB) se queda en la Pi; su respaldo
+va aparte y comprimido (ver `backup.py`).
 
 La app los consume vía `VITE_DATA_BASE_URL` apuntando a
 `https://huggingface.co/datasets/<repo>/resolve/main`.
@@ -25,7 +26,7 @@ def main(argv: list[str] | None = None) -> None:
     setup_logging()
     # `upload_folder` avisa (a nivel WARNING si hay >200 ficheros) de que subimos
     # una "carpeta grande" y sugiere `upload_large_folder`. Aquí es un falso
-    # positivo: son ~870 JSONs pero solo 29 MB, el commit único va sobrado y
+    # positivo: son ~820 JSONs pero solo 27 MB, el commit único va sobrado y
     # `upload_large_folder` no soporta `delete_patterns` (perderíamos la purga de
     # estaciones inactivas). Los fallos reales de subida llegan como excepción.
     logging.getLogger("huggingface_hub").setLevel(logging.ERROR)

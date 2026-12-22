@@ -7,7 +7,9 @@ Lógica:
 2. Trocea la ventana en chunks de máx CHUNK_DAYS días (límite de la API para
    todasestaciones).
 3. Para cada chunk: AEMET → normalize → INSERT OR REPLACE en observations.
-4. Opcionalmente refresca la tabla stations con el inventario actual.
+4. Opcionalmente refresca la tabla stations con el inventario actual y vuelve a
+   bajar los últimos `--review-days` días ya definitivos: AEMET sigue añadiendo
+   estaciones y corrigiendo valores después de publicar un día.
 
 La ventana ignora los provisionales a propósito: si los contara, `start` saltaría
 por delante de `end` y nunca bajaríamos el diario definitivo que los reemplaza.
@@ -25,7 +27,7 @@ from extremos.aemet import AemetClient, AemetError, AemetNoData
 from extremos.config import INGEST_LAG_DAYS
 from extremos.db import connect, last_definitive_date
 from extremos.ingest import insert_observations, insert_stations
-from extremos.logconf import setup_logging
+from extremos.logconf import primera_linea, setup_logging
 from extremos.parsing import normalize_observations, normalize_station
 
 log = logging.getLogger("extremos.fetch")
@@ -60,7 +62,7 @@ def fetch_range(con: duckdb.DuckDBPyConnection, client: AemetClient,
             # explica y no hace falta traceback.
             # Se corta aquí: si un chunk posterior entrase, MAX(fecha) avanzaría y
             # este hueco no se volvería a pedir nunca. La siguiente pasada reintenta.
-            log.warning("  · fallo AEMET en %s..%s: %s; lo reintenta la siguiente pasada", ini, fin, e)
+            log.warning("  · fallo AEMET en %s..%s: %s; lo reintenta la siguiente pasada", ini, fin, primera_linea(e))
             break
         except Exception:
             log.exception("Fallo inesperado en chunk %s..%s; lo reintenta la siguiente pasada", ini, fin)
@@ -80,18 +82,16 @@ def main(argv: list[str] | None = None) -> None:
                    help="Fecha fin YYYY-MM-DD (por defecto: hoy - lag)")
     p.add_argument("--refresh-stations", action="store_true",
                    help="Actualiza el inventario de estaciones antes de bajar observaciones")
+    p.add_argument("--review-days", type=int, default=0, metavar="N",
+                   help="Vuelve a bajar los N últimos días definitivos para recoger correcciones")
     args = p.parse_args(argv)
 
     con = connect()
+    last = last_definitive_date(con)
     end = args.to_date or (date.today() - timedelta(days=INGEST_LAG_DAYS))
     start = args.from_date
     if start is None:
-        last = last_definitive_date(con)
         start = last + timedelta(days=1) if last else DEFAULT_BACKSTOP
-
-    if start > end:
-        log.info("Nada que descargar: start=%s > end=%s", start, end)
-        return
 
     with AemetClient() as client:
         if args.refresh_stations:
@@ -106,11 +106,18 @@ def main(argv: list[str] | None = None) -> None:
                     raise
                 log.warning(
                     "No se pudo refrescar el inventario (%s); se usa el existente (%d estaciones).",
-                    exc, n_prev,
+                    primera_linea(exc), n_prev,
                 )
             else:
                 n = insert_stations(con, [normalize_station(r) for r in raw if r.get("indicativo")])
                 log.info("Estaciones refrescadas: %d", n)
+        if args.review_days and last:
+            log.info("Repasando los últimos %d días definitivos por si AEMET los ha corregido…",
+                     args.review_days)
+            fetch_range(con, client, last - timedelta(days=args.review_days - 1), last)
+        if start > end:
+            log.info("Nada nuevo que descargar: start=%s > end=%s", start, end)
+            return
         total = fetch_range(con, client, start, end)
 
     log.info("Fetch incremental terminado. %d observaciones nuevas/actualizadas.", total)

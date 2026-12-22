@@ -16,7 +16,7 @@ OUTPUTS_DIR = PIPELINE_ROOT / "outputs"
 load_dotenv(PIPELINE_ROOT / ".env")
 
 AEMET_API_KEY = os.environ.get("AEMET_API_KEY", "")
-# Dataset PÚBLICO donde se publican los JSONs ligeros (~28 MB) que consume la app.
+# Dataset PÚBLICO donde se publican los JSONs ligeros (~27 MB) que consume la app.
 HF_TARGET_REPO = os.environ.get("EXTREMOS_HF_REPO", "")
 # Dataset PRIVADO donde se respalda la DuckDB (parquet de las tablas fuente).
 HF_DB_REPO = os.environ.get("EXTREMOS_HF_DB_REPO", "")
@@ -53,6 +53,11 @@ HUECO_MIN_DIAS = 7
 # ver AemetNoData en aemet.py) y se rellena solo en la siguiente pasada.
 # https://opendata.aemet.es/centrodedescargas/docs/FAQs220424.pdf
 INGEST_LAG_DAYS = 3
+
+# AEMET sigue añadiendo estaciones y corrigiendo valores unos 20 días después de
+# publicar un día (medido el 2026-12-22: acaba cambiando ~2,5 % de las estaciones).
+# La pasada de la mañana vuelve a bajar estos últimos días (2 peticiones).
+REVIEW_DAYS = 30
 
 # Un récord provisional que sigue sin confirmarse pasados estos días se purga:
 # AEMET ya debería haber publicado el definitivo; si no reemplazó la fila es que

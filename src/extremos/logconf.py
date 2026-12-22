@@ -31,6 +31,11 @@ def setup_logging() -> None:
         disable_progress_bars()
 
 
+def primera_linea(e: BaseException) -> str:
+    """Mensaje de una excepción en una línea (httpx añade otra con un enlace a MDN)."""
+    return (str(e).splitlines() or [type(e).__name__])[0]
+
+
 def fmt_duration(seconds: float) -> str:
     s = round(seconds)
     if s < 60:

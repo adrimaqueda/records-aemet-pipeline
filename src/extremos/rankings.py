@@ -1,6 +1,6 @@
 """Rankings ("leaderboards") para la página /datos de la app.
 
-Salida: pipeline/outputs/rankings.json
+Salida: outputs/rankings.json
 
 Calcula varias clasificaciones sobre `record_events` que la app no podría
 derivar de `stations.json` (que solo lleva el absoluto vigente y el último
@@ -73,7 +73,7 @@ def _orden(tipo: str) -> str:
 
 
 def _abs_vigente_fechas(con: duckdb.DuckDBPyConnection) -> dict[tuple[str, str], date]:
-    """`(indicativo, 'max'|'min') -> fecha` del récord absoluto vigente (definitivo).
+    """`(indicativo, 'max'|'min'|'frio') -> fecha` del récord absoluto vigente (definitivo).
 
     Sirve para marcar `abs: true` en los récords mensuales que coinciden con el
     absoluto de su estación (el mes en que se fijó el máximo/mínimo histórico). El

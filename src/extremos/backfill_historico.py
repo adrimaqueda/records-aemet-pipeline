@@ -24,7 +24,7 @@ from datetime import date
 
 import duckdb
 
-from extremos.aemet import AemetClient, AemetError, AemetNoData
+from extremos.aemet import AemetClient, AemetNoData
 from extremos.config import MIN_HISTORICO_YEAR
 from extremos.db import connect
 from extremos.ingest import insert_observations
@@ -126,10 +126,9 @@ def backfill_station(
             norm = normalize_observations(client.station_daily(indicativo, win_ini, win_fin))
         except AemetNoData:
             norm = []
-        except AemetError as e:
-            log.warning("    · %s %s..%s: fallo AEMET: %s; sigo",
-                        indicativo, win_ini, win_fin, e)
-            continue
+        # Cualquier otro fallo se propaga: si se saltase la ventana, la estación
+        # quedaría marcada como completa con un hueco que no se vuelve a pedir.
+        # Así sigue pendiente y la próxima pasada la reanuda donde se quedó.
         if not norm:
             consecutive_empty += 1
             if consecutive_empty >= empty_stop:
@@ -139,7 +138,7 @@ def backfill_station(
             continue
         consecutive_empty = 0
         total += insert_observations(con, norm)
-        earliest = win_ini
+        earliest = date.fromisoformat(min(n["fecha"] for n in norm))
     return total, earliest
 
 
