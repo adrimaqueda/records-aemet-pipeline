@@ -100,11 +100,16 @@ def main() -> None:
             rankings.main([])
         with run.step("export"):
             export.main([])
-        with run.step("publish (HF)"):
-            publish.main([])
-        if notify:
-            with run.step("notify"):
-                notify.main([])
+        try:
+            with run.step("publish (HF)"):
+                publish.main([])
+        finally:
+            # También si falla la subida: `record_events_new` se rehace en cada
+            # pasada, así que estos récords no volverían a avisarse. El fallo sigue
+            # su curso (exit 1) y cron-alert avisa de él aparte.
+            if notify:
+                with run.step("notify"):
+                    notify.main([])
 
     key_ok = check_api_key(notify)
 

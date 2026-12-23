@@ -66,6 +66,7 @@ class Run:
         self.total = total
         self.timings: list[tuple[str, float]] = []
         self.failed_step: str | None = None
+        self._n = 0  # pasos empezados, también los que fallan
 
     def __enter__(self) -> "Run":
         self._t0 = time.monotonic()
@@ -74,7 +75,8 @@ class Run:
 
     @contextmanager
     def step(self, name: str) -> Iterator[None]:
-        idx = len(self.timings) + 1
+        self._n += 1
+        idx = self._n
         label = f"[{idx}/{self.total}] {name}" if self.total else name
         log.info("%s…", label)
         t = time.monotonic()
